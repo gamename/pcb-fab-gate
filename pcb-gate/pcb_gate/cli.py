@@ -3,7 +3,7 @@
 Every subcommand discovers the project, runs its check, prints what it
 checked, writes a JSON report, and exits non-zero on any violation - the
 same contract `kicad-cli pcb drc` already follows, so the workflow can treat
-all the checks (arm, canary, ERC, DRC, netlist, keepout, overlap, via-in-pad, cpl, version) uniformly.
+all the checks (arm, canary, ERC, DRC, netlist, keepout, overlap, via-in-pad, polarity, cpl, version) uniformly.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import arming, canary, cpl, keepout, netlist, overlap, version, viainpad
+from . import arming, canary, cpl, keepout, netlist, overlap, polarity, version, viainpad
 from .project import ProjectError, discover
 from .report import Report
 
@@ -21,6 +21,7 @@ SUBCOMMANDS = {
     "keepout": keepout.run,
     "overlap": overlap.run,
     "via-in-pad": viainpad.run,
+    "polarity": polarity.run,
     "netlist": netlist.run,
     "cpl": cpl.run,
     "version": version.run,
@@ -40,6 +41,8 @@ WRITE_SUBCOMMANDS = {"netlist"}
 CPL_SUBCOMMANDS = {"cpl"}
 # Optional hardware semver: the version file and the silkscreen must agree.
 VERSION_SUBCOMMANDS = {"version"}
+# SVW-0034 Amendment 4: `polarity --sheet` also writes the release's polarity sheet PDF.
+SHEET_SUBCOMMANDS = {"polarity"}
 
 
 def _default_report_path(project_dir: Path, subcommand: str) -> Path:
@@ -89,6 +92,9 @@ def main(argv: list[str] | None = None) -> int:
         if name in VERSION_SUBCOMMANDS:
             sub.add_argument("--version-file", required=True, help="File holding MAJOR.MINOR.PATCH")
 
+        if name in SHEET_SUBCOMMANDS:
+            sub.add_argument("--sheet", default=None, help="Write the polarity sheet PDF here")
+
     args = parser.parse_args(argv)
 
     try:
@@ -112,6 +118,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.subcommand in VERSION_SUBCOMMANDS:
         kwargs["version_file"] = args.version_file
+
+    if args.subcommand in SHEET_SUBCOMMANDS:
+        kwargs["sheet"] = args.sheet
 
     report: Report = check_fn(files, **kwargs)
 

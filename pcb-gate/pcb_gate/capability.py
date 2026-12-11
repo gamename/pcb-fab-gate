@@ -68,6 +68,14 @@ class DeclaredViaInPad:
 
 
 @dataclass(frozen=True)
+class DeclaredPolarityExemption:
+    """SVW-0034 Amendment 4: a part the polarity check would class as polarized that is not (e.g. USB-C)."""
+
+    ref: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class Capability:
     fab: str
     retrieved: datetime.date
@@ -77,6 +85,7 @@ class Capability:
     declared_exclusions: tuple[DeclaredExclusion, ...] = field(default_factory=tuple)
     declared_severity_downgrades: tuple[DeclaredSeverityDowngrade, ...] = field(default_factory=tuple)
     declared_vias_in_pads: tuple[DeclaredViaInPad, ...] = field(default_factory=tuple)
+    declared_polarity_exemptions: tuple[DeclaredPolarityExemption, ...] = field(default_factory=tuple)
 
     def age_days(self, today: datetime.date) -> int:
         return (today - self.retrieved).days
@@ -105,6 +114,18 @@ def _load_vias_in_pads(capability_file: Path, entries: list[dict]) -> tuple[Decl
                 ref=str(entry["ref"]), pad=str(entry["pad"]), vias=entry["vias"], reason=str(entry["reason"])
             )
         )
+    return tuple(declared)
+
+
+def _load_polarity_exemptions(capability_file: Path, entries: list[dict]) -> tuple[DeclaredPolarityExemption, ...]:
+    declared = []
+    for entry in entries:
+        missing = [k for k in ("ref", "reason") if k not in entry]
+        if missing:
+            raise CapabilityError(
+                f"{capability_file}: declared_polarity_exemptions entry {entry!r} missing: {', '.join(missing)}"
+            )
+        declared.append(DeclaredPolarityExemption(ref=str(entry["ref"]), reason=str(entry["reason"])))
     return tuple(declared)
 
 
@@ -163,4 +184,7 @@ def load(capability_file: Path) -> Capability:
         declared_exclusions=exclusions,
         declared_severity_downgrades=downgrades,
         declared_vias_in_pads=_load_vias_in_pads(capability_file, raw.get("declared_vias_in_pads") or []),
+        declared_polarity_exemptions=_load_polarity_exemptions(
+            capability_file, raw.get("declared_polarity_exemptions") or []
+        ),
     )

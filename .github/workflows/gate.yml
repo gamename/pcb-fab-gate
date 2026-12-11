@@ -90,6 +90,16 @@ name: PCB Fab Gate
 # 16 of 18 vias in pads). Expect boards to go red: every intentional via, such
 # as an exposed-pad thermal via, must be declared per pad in
 # pcb-capability.yml declared_vias_in_pads with a count and a reason.
+#
+# SVW-0034 Amendment 4 (polarity markers, every board): `pcb-gate polarity`
+# fails any polarized part (IC/FET pin 1, diode cathode, polarized cap +,
+# connector pin 1 and a two-pin power connector's +) with no silkscreen
+# marker by that pad, outside the part body, so it still shows once placed
+# and in the assembler's preview. A part that is not really polarized (a
+# reversible USB-C receptacle) is declared in pcb-capability.yml
+# declared_polarity_exemptions with a reason. The same step writes the
+# polarity sheet PDF, attached to every release (<Board>-Polarity-<tag>.pdf).
+# Expect boards to go red where stock footprints carry no clear marker.
 
 on:
   workflow_call:
@@ -320,6 +330,21 @@ jobs:
         run: |
           pcb-gate via-in-pad --project-dir "${{ inputs.project_dir }}" --report viainpad.json
 
+      - name: Polarity (SVW-0034 Amendment 4 - a silk marker by every polarized pad)
+        if: always()
+        run: |
+          pcb-gate polarity --project-dir "${{ inputs.project_dir }}" --report polarity.json \
+            --sheet polarity/polarity-sheet.pdf
+
+      - name: Upload polarity sheet
+        # Uploaded even on a red run: the sheet is how a person finds the part the check named.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: polarity-${{ steps.discover.outputs.base_name }}
+          path: polarity/
+          if-no-files-found: warn
+
       - name: Version (silkscreen matches the version file)
         if: always() && inputs.version_file != ''
         run: |
@@ -340,6 +365,7 @@ jobs:
             keepout.json
             overlap.json
             viainpad.json
+            polarity.json
             version.json
           if-no-files-found: warn
 
@@ -551,6 +577,13 @@ jobs:
           name: jlc-${{ needs.fab-gate.outputs.base_name }}
           path: jlc
 
+      - name: Download polarity sheet
+        if: steps.existing.outputs.skip == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: polarity-${{ needs.fab-gate.outputs.base_name }}
+          path: polarity
+
       - name: Build DigiKey BOM CSV
         # Skips gracefully (has_bom=false, no failure) when every row's MPN
         # column came back empty -- the signal that this board's schematic
@@ -661,8 +694,14 @@ jobs:
           fi
           mv jlc/jlc_cpl.csv "$cpl_name"
           mv jlc/jlc_bom.csv "$bom_name"
+          polarity_name="$base-Polarity-$tag.pdf"
+          if [ "${{ steps.rel.outputs.semver }}" = "true" ]; then
+            polarity_name="$tag-Polarity.pdf"
+          fi
+          mv polarity/polarity-sheet.pdf "$polarity_name"
           echo "cpl_name=$cpl_name" >> "$GITHUB_OUTPUT"
           echo "bom_name=$bom_name" >> "$GITHUB_OUTPUT"
+          echo "polarity_name=$polarity_name" >> "$GITHUB_OUTPUT"
           echo "lcsc_note=$(jq -r .note jlc/jlc_summary.json)" >> "$GITHUB_OUTPUT"
 
       - name: Compose release notes
@@ -701,12 +740,13 @@ jobs:
             check_line "Keepout (GATE 6)" "keepout.json"
             check_line "Overlap (GATE 5)" "overlap.json"
             check_line "Via-in-pad (RULE 10.2)" "viainpad.json"
+            check_line "Polarity markers (SVW-0034 Amendment 4)" "polarity.json"
             if [ -f reports/version.json ]; then
               check_line "Version (silkscreen)" "version.json"
             fi
             check_line "CPL/BOM (SVW-0070)" "../jlc/cpl.json"
             echo
-            echo "**JLCPCB assembly outputs:** \`${{ steps.jlcnames.outputs.cpl_name }}\` + \`${{ steps.jlcnames.outputs.bom_name }}\` — ${{ steps.jlcnames.outputs.lcsc_note }}. Orientation is not CI-checkable: compare JLCPCB's placement preview against the 3D view before ordering (pcb-prefab-review)."
+            echo "**JLCPCB assembly outputs:** \`${{ steps.jlcnames.outputs.cpl_name }}\` + \`${{ steps.jlcnames.outputs.bom_name }}\` — ${{ steps.jlcnames.outputs.lcsc_note }}. Orientation is not CI-checkable: match each part in JLCPCB's placement preview against the polarity sheet \`${{ steps.jlcnames.outputs.polarity_name }}\` before ordering (pcb-prefab-review)."
             echo
             echo "This zip is the exact fab package that passed the gate — not a hand export."
           } > notes.md
@@ -726,6 +766,7 @@ jobs:
             assets+=("${{ steps.assets.outputs.digikey_name }}")
           fi
           assets+=("${{ steps.jlcnames.outputs.cpl_name }}" "${{ steps.jlcnames.outputs.bom_name }}" "jlc/cpl.json#cpl-report.json")
+          assets+=("${{ steps.jlcnames.outputs.polarity_name }}")
           gh release create "${{ steps.rel.outputs.tag }}" \
             --repo "${{ github.repository }}" \
             --title "${{ steps.rel.outputs.tag }}" \
