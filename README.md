@@ -133,6 +133,11 @@ same `vMAJOR.MINOR.PATCH` in board text, and a PR that changes `project_dir`
 under an already released version fails until the file is bumped. Boards that
 set neither keep the old name. Add the version file to the caller's `paths`.
 
+**Releases are automatic (SVW-239).** Every merge to `main` that changes `pcb-gate/` or `gate.yml` is tagged
+`vMAJOR.MINOR.PATCH` and released by `.github/workflows/release.yml`: `[ID-n] feat(...)` squash titles bump the
+minor, `type!:` the major, anything else the patch. The same run moves `v1`. Never tag by hand; a missed release
+is re-run with the workflow's "Run workflow" button.
+
 **Tag policy — `v1` is a moving pointer, not a version.** It always points
 at the latest `v1.x.y` release so existing callers keep getting non-breaking
 fixes without a PR. That is exactly the property SVW-0037 exists to warn
