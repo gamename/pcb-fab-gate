@@ -1,0 +1,86 @@
+name: Release
+
+# SVW-239 (Tennis, 2026-12-11): every merge to main that changes the gate is tagged and released automatically,
+# so nobody tags by hand. Version = latest vMAJOR.MINOR.PATCH tag bumped by the commit subjects since it
+# (`[ID-n] feat(...)` -> minor, `type!:` / BREAKING CHANGE -> major, anything else -> patch;
+# .github/scripts/next_version.py). Creates an annotated tag + GitHub Release at the merged commit, then moves
+# the floating major tag (v1) to it, per README "Tag policy". Docs-only merges (nothing under pcb-gate/ or
+# .github/workflows/gate.yml since the last tag) are not released.
+#
+# workflow_dispatch tags a given commit (default: main's head) the same way, for a missed release.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit to release (default: head of main)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.sha || github.sha }}
+
+      - name: Work out the version
+        id: ver
+        run: |
+          set -euo pipefail
+          target=$(git rev-parse HEAD)
+          latest=$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          if [ -z "$latest" ]; then echo "::error::no vMAJOR.MINOR.PATCH tag to bump from"; exit 1; fi
+          if git tag --points-at "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "$target is already released as $(git tag --points-at "$target" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$')"
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if ! git merge-base --is-ancestor "$latest" "$target"; then
+            echo "::error::$target does not descend from $latest"; exit 1
+          fi
+          if git diff --quiet "$latest" "$target" -- pcb-gate .github/workflows/gate.yml; then
+            echo "No gate change since $latest (docs/CI only): no release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git log --format='%B%x00' "$latest..$target" > "$RUNNER_TEMP/messages"
+          version=$(python3 .github/scripts/next_version.py "$latest" < "$RUNNER_TEMP/messages")
+          echo "latest=$latest version=$version target=$target"
+          {
+            echo "skip=false"
+            echo "latest=$latest"
+            echo "version=$version"
+            echo "major=${version%%.*}"
+            echo "target=$target"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Tag, release, and move the major tag
+        if: steps.ver.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          LATEST: ${{ steps.ver.outputs.latest }}
+          MAJOR: ${{ steps.ver.outputs.major }}
+          TARGET: ${{ steps.ver.outputs.target }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git log --format='- %s' "$LATEST..$TARGET" > notes.md
+          git tag -a "$VERSION" -m "$VERSION" -m "$(cat notes.md)" "$TARGET"
+          git push origin "refs/tags/$VERSION"
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --title "$VERSION" --verify-tag \
+            --notes "$(printf 'Changes since %s:\n\n%s\n\nPin \x60@%s\x60 (or this commit) for reproducible gate behaviour; \x60@%s\x60 now points here.\n' "$LATEST" "$(cat notes.md)" "$VERSION" "$MAJOR")"
+          git tag -f -a "$MAJOR" -m "$MAJOR -> $VERSION" "$TARGET"
+          git push -f origin "refs/tags/$MAJOR"
+          echo "Released $VERSION at $TARGET; $MAJOR moved." >> "$GITHUB_STEP_SUMMARY"
