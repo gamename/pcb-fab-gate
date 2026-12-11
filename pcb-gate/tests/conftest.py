@@ -111,6 +111,12 @@ def make_capability_yml(tmp_path: Path, **overrides) -> Path:
             lines.append(f"    pad: {entry['pad']}")
             lines.append(f"    vias: {entry['vias']}")
             lines.append(f"    reason: {entry['reason']}")
+    polarity = overrides.get("declared_polarity_exemptions")
+    if polarity:
+        lines.append("declared_polarity_exemptions:")
+        for entry in polarity:
+            lines.append(f"  - ref: {entry['ref']}")
+            lines.append(f"    reason: {entry['reason']}")
     path = tmp_path / "pcb-capability.yml"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
