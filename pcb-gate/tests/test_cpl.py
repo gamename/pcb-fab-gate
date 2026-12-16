@@ -227,3 +227,56 @@ def test_include_tht_flag_reaches_exporter(patched, tmp_path):
     patched["bom"] = raw_bom([("J1", "Conn", "L:Conn", "")])
     assert cpl.run(files, out_dir=tmp_path / "out", include_tht=True).ok
     assert patched["include_tht"] is True
+
+
+# --- #26: rotation overrides are per side ------------------------------------
+
+
+def _ov(pattern, degrees, side):
+    return cpl.RotationOverride(__import__("re").compile(pattern), degrees, "", side)
+
+
+def test_override_applies_only_to_its_side():
+    ovs = [_ov("^SOT", 90.0, "top"), _ov("^SOT", 270.0, "bottom")]
+    assert cpl.apply_override("SOT-23", 0.0, ovs, "top") == 90.0
+    assert cpl.apply_override("SOT-23", 0.0, ovs, "bottom") == 270.0
+    assert cpl.apply_override("SOT-23", 0.0, ovs[:1], "bottom") == 0.0
+
+
+def test_transform_pos_uses_the_bottom_row_for_bottom_parts():
+    ovs = [_ov("^SOT", 90.0, "top"), _ov("^SOT", 180.0, "bottom")]
+    rows = cpl.transform_pos(pos_csv([("U1", "SOT-23", 0, 0, 0, "top"), ("U2", "SOT-23", 0, 0, 0, "bottom")]), ovs)
+    assert [float(r["Rotation"]) for r in rows] == [90.0, 180.0]
+
+
+def test_load_overrides_side_column_defaults_to_top_and_rejects_junk(tmp_path):
+    old = tmp_path / "old.csv"
+    old.write_text("footprint_regex,degrees_offset,note\n^QFN,90,x\n")
+    assert cpl.load_overrides(old)[0].side == "top"
+    new = tmp_path / "new.csv"
+    new.write_text("footprint_regex,side,degrees_offset,note\n^QFN,bottom,270,x\n")
+    assert cpl.load_overrides(new)[0].side == "bottom"
+    bad = tmp_path / "bad.csv"
+    bad.write_text("footprint_regex,side,degrees_offset,note\n^QFN,both,90,x\n")
+    with pytest.raises(cpl.CplError):
+        cpl.load_overrides(bad)
+
+
+def test_bottom_part_with_only_a_top_override_is_a_gap(tmp_path):
+    items = [fp("U1", (0, 0), name="Lib:SOT-23"), fp("U2", (5, 0), layer="B.Cu", name="Lib:SOT-23"),
+             fp("R1", (9, 0), layer="B.Cu")]
+    root = sexp.parse_file(project(tmp_path, items).pcb_file)
+    assert cpl.bottom_override_gaps(root, False, [_ov("^SOT", 90.0, "top")]) == ["U2 (SOT-23)"]
+    both = [_ov("^SOT", 90.0, "top"), _ov("^SOT", 270.0, "bottom")]
+    assert cpl.bottom_override_gaps(root, False, both) == []
+    assert cpl.bottom_override_gaps(root, False, []) == []
+
+
+def test_run_fails_bottom_part_missing_its_bottom_row(monkeypatch, patched, tmp_path):
+    files = project(tmp_path, [fp("R1", (10, 20), layer="B.Cu")])
+    patched["pos"] = pos_csv([("R1", "R_0603", 10, -20, 0, "bottom")])
+    patched["bom"] = raw_bom([("R1", "10k", "L:R_0603", "C1")])
+    monkeypatch.setattr(cpl, "load_overrides", lambda path=None: [_ov("^R_0603$", 90.0, "top")])
+    report = cpl.run(files, out_dir=tmp_path / "out")
+    assert [v.code for v in report.violations] == ["bottom_rotation_override_missing"]
+    assert "R1 (R_0603)" in report.violations[0].message
