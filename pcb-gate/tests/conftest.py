@@ -117,6 +117,15 @@ def make_capability_yml(tmp_path: Path, **overrides) -> Path:
         for entry in polarity:
             lines.append(f"  - ref: {entry['ref']}")
             lines.append(f"    reason: {entry['reason']}")
+    for key in ("declared_footprint_sources", "declared_footprint_deviations"):
+        entries = overrides.get(key)
+        if entries:
+            lines.append(f"{key}:")
+            for entry in entries:
+                first = True
+                for k, v in entry.items():
+                    lines.append(f"  {'- ' if first else '  '}{k}: {json.dumps(v)}")
+                    first = False
     path = tmp_path / "pcb-capability.yml"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path

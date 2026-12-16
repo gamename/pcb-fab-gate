@@ -3,7 +3,7 @@
 Every subcommand discovers the project, runs its check, prints what it
 checked, writes a JSON report, and exits non-zero on any violation - the
 same contract `kicad-cli pcb drc` already follows, so the workflow can treat
-all the checks (arm, canary, ERC, DRC, netlist, keepout, overlap, via-in-pad, polarity, cpl, version) uniformly.
+all the checks (arm, canary, ERC, DRC, netlist, keepout, overlap, via-in-pad, polarity, footprints, cpl, version) uniformly.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import arming, canary, cpl, keepout, netlist, overlap, polarity, version, viainpad
+from . import arming, canary, cpl, footprints, keepout, netlist, overlap, polarity, version, viainpad
 from .project import ProjectError, discover
 from .report import Report
 
@@ -22,6 +22,7 @@ SUBCOMMANDS = {
     "overlap": overlap.run,
     "via-in-pad": viainpad.run,
     "polarity": polarity.run,
+    "footprints": footprints.run,
     "netlist": netlist.run,
     "cpl": cpl.run,
     "version": version.run,
@@ -43,6 +44,8 @@ CPL_SUBCOMMANDS = {"cpl"}
 VERSION_SUBCOMMANDS = {"version"}
 # SVW-0034 Amendment 4: `polarity --sheet` also writes the release's polarity sheet PDF.
 SHEET_SUBCOMMANDS = {"polarity"}
+# SVW-0034 Amendment 5: `footprints` compares custom footprints with the LCSC (JLC/EasyEDA) footprint.
+FOOTPRINT_SUBCOMMANDS = {"footprints"}
 
 
 def _default_report_path(project_dir: Path, subcommand: str) -> Path:
@@ -95,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
         if name in SHEET_SUBCOMMANDS:
             sub.add_argument("--sheet", default=None, help="Write the polarity sheet PDF here")
 
+        if name in FOOTPRINT_SUBCOMMANDS:
+            sub.add_argument("--stock-dir", default=None, help="KiCad stock footprint library root (default: $KICAD10_FOOTPRINT_DIR or /usr/share/kicad/footprints)")
+            sub.add_argument("--easyeda-cache", default=None, help="Read/write fetched JLC footprints here as C<n>.json")
+
     args = parser.parse_args(argv)
 
     try:
@@ -121,6 +128,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.subcommand in SHEET_SUBCOMMANDS:
         kwargs["sheet"] = args.sheet
+
+    if args.subcommand in FOOTPRINT_SUBCOMMANDS:
+        kwargs["stock"] = args.stock_dir
+        kwargs["easyeda_cache"] = args.easyeda_cache
 
     report: Report = check_fn(files, **kwargs)
 
