@@ -100,6 +100,15 @@ name: PCB Fab Gate
 # declared_polarity_exemptions with a reason. The same step writes the
 # polarity sheet PDF, attached to every release (<Board>-Polarity-<tag>.pdf).
 # Expect boards to go red where stock footprints carry no clear marker.
+#
+# SVW-0034 Amendment 5 (footprint provenance, every board): `pcb-gate
+# footprints` finds every footprint not taken unchanged from KiCad's stock
+# library and requires proof of where its pads came from: a pad-by-pad match
+# with the JLC/EasyEDA footprint for the part's LCSC number, or (only when JLC
+# publishes none) a declared datasheet + package drawing in pcb-capability.yml
+# declared_footprint_sources. A reviewed mismatch is declared per ref in
+# declared_footprint_deviations. Expect boards with custom footprints to go red
+# until each one is verified or declared.
 
 on:
   workflow_call:
@@ -336,6 +345,15 @@ jobs:
           pcb-gate polarity --project-dir "${{ inputs.project_dir }}" --report polarity.json \
             --sheet polarity/polarity-sheet.pdf
 
+      - name: Footprints (SVW-0034 Amendment 5 - every custom footprint proves its source)
+        # Custom (non-stock, or stock with edited pads) footprints are compared
+        # pad by pad with the JLC/EasyEDA footprint for the part's LCSC number,
+        # fetched live from easyeda.com; with no LCSC footprint to compare, the
+        # footprint needs a declared datasheet + drawing in pcb-capability.yml.
+        if: always()
+        run: |
+          pcb-gate footprints --project-dir "${{ inputs.project_dir }}" --report footprints.json
+
       - name: Upload polarity sheet
         # Uploaded even on a red run: the sheet is how a person finds the part the check named.
         if: always()
@@ -366,6 +384,7 @@ jobs:
             overlap.json
             viainpad.json
             polarity.json
+            footprints.json
             version.json
           if-no-files-found: warn
 
@@ -741,6 +760,7 @@ jobs:
             check_line "Overlap (GATE 5)" "overlap.json"
             check_line "Via-in-pad (RULE 10.2)" "viainpad.json"
             check_line "Polarity markers (SVW-0034 Amendment 4)" "polarity.json"
+            check_line "Footprint provenance (SVW-0034 Amendment 5)" "footprints.json"
             if [ -f reports/version.json ]; then
               check_line "Version (silkscreen)" "version.json"
             fi

@@ -76,6 +76,25 @@ class DeclaredPolarityExemption:
 
 
 @dataclass(frozen=True)
+class DeclaredFootprintSource:
+    """SVW-0034 Amendment 5: where a custom footprint with no LCSC footprint to compare against came from."""
+
+    footprint: str  # library id as on the board, e.g. "mh2wifi:TI_DLA0010A_VSON-HR-10"
+    datasheet: str
+    drawing: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class DeclaredFootprintDeviation:
+    """SVW-0034 Amendment 5: a reviewed difference between a part's footprint and its LCSC (JLC) footprint."""
+
+    ref: str
+    lcsc: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class Capability:
     fab: str
     retrieved: datetime.date
@@ -86,6 +105,8 @@ class Capability:
     declared_severity_downgrades: tuple[DeclaredSeverityDowngrade, ...] = field(default_factory=tuple)
     declared_vias_in_pads: tuple[DeclaredViaInPad, ...] = field(default_factory=tuple)
     declared_polarity_exemptions: tuple[DeclaredPolarityExemption, ...] = field(default_factory=tuple)
+    declared_footprint_sources: tuple[DeclaredFootprintSource, ...] = field(default_factory=tuple)
+    declared_footprint_deviations: tuple[DeclaredFootprintDeviation, ...] = field(default_factory=tuple)
 
     def age_days(self, today: datetime.date) -> int:
         return (today - self.retrieved).days
@@ -126,6 +147,16 @@ def _load_polarity_exemptions(capability_file: Path, entries: list[dict]) -> tup
                 f"{capability_file}: declared_polarity_exemptions entry {entry!r} missing: {', '.join(missing)}"
             )
         declared.append(DeclaredPolarityExemption(ref=str(entry["ref"]), reason=str(entry["reason"])))
+    return tuple(declared)
+
+
+def _load_entries(capability_file: Path, key: str, entries: list[dict], fields: tuple[str, ...], cls):
+    declared = []
+    for entry in entries:
+        missing = [k for k in fields if not isinstance(entry, dict) or k not in entry]
+        if missing:
+            raise CapabilityError(f"{capability_file}: {key} entry {entry!r} missing: {', '.join(missing)}")
+        declared.append(cls(**{k: str(entry[k]) for k in fields}))
     return tuple(declared)
 
 
@@ -186,5 +217,13 @@ def load(capability_file: Path) -> Capability:
         declared_vias_in_pads=_load_vias_in_pads(capability_file, raw.get("declared_vias_in_pads") or []),
         declared_polarity_exemptions=_load_polarity_exemptions(
             capability_file, raw.get("declared_polarity_exemptions") or []
+        ),
+        declared_footprint_sources=_load_entries(
+            capability_file, "declared_footprint_sources", raw.get("declared_footprint_sources") or [],
+            ("footprint", "datasheet", "drawing", "reason"), DeclaredFootprintSource,
+        ),
+        declared_footprint_deviations=_load_entries(
+            capability_file, "declared_footprint_deviations", raw.get("declared_footprint_deviations") or [],
+            ("ref", "lcsc", "reason"), DeclaredFootprintDeviation,
         ),
     )
