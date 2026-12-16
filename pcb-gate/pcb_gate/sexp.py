@@ -55,7 +55,8 @@ def _tokenize(text: str):
             buf = []
             while j < n and text[j] != '"':
                 if text[j] == "\\" and j + 1 < n:
-                    buf.append(text[j + 1])
+                    # KiCad writes a multi-line text's line break as \n.
+                    buf.append("\n" if text[j + 1] == "n" else text[j + 1])
                     j += 2
                     continue
                 buf.append(text[j])
@@ -146,7 +147,7 @@ def as_float(value) -> float:
 
 def _dump_atom(value: Atom) -> str:
     if isinstance(value, QStr):
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
         return f'"{escaped}"'
     return str(value)
 

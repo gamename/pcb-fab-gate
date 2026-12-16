@@ -31,6 +31,9 @@ class Report:
     # `ok` below folds it in, same as a violation.
     skipped_blocking: list[str] = field(default_factory=list)
     violations: list[Violation] = field(default_factory=list)
+    # Printed and kept in the JSON, never failing: findings a fab grades as a
+    # warning rather than a defect (e.g. JLCDFM "Warning" items in `silk`).
+    warnings: list[Violation] = field(default_factory=list)
 
     def check(self, description: str) -> None:
         self.checked.append(description)
@@ -48,6 +51,10 @@ class Report:
         self.violations.append(Violation(code=code, message=message))
         print(f"[{self.tool}] VIOLATION [{code}]: {message}", file=sys.stderr)
 
+    def warn(self, code: str, message: str) -> None:
+        self.warnings.append(Violation(code=code, message=message))
+        print(f"[{self.tool}] WARNING [{code}]: {message}")
+
     @property
     def ok(self) -> bool:
         return not self.violations and not self.skipped_blocking
@@ -60,6 +67,7 @@ class Report:
             "skipped": self.skipped,
             "skipped_blocking": self.skipped_blocking,
             "violations": [asdict(v) for v in self.violations],
+            "warnings": [asdict(w) for w in self.warnings],
             "ok": self.ok,
         }
 
