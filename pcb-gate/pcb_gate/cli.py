@@ -3,7 +3,7 @@
 Every subcommand discovers the project, runs its check, prints what it
 checked, writes a JSON report, and exits non-zero on any violation - the
 same contract `kicad-cli pcb drc` already follows, so the workflow can treat
-all the checks (arm, canary, ERC, DRC, netlist, keepout, overlap, via-in-pad, polarity, footprints, cpl, version) uniformly.
+all the checks (arm, canary, ERC, DRC, netlist, keepout, overlap, via-in-pad, polarity, silk, footprints, cpl, version) uniformly.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import arming, canary, cpl, footprints, keepout, netlist, overlap, polarity, version, viainpad
+from . import arming, canary, cpl, footprints, keepout, netlist, overlap, polarity, silk, version, viainpad
 from .project import ProjectError, discover
 from .report import Report
 
@@ -22,6 +22,7 @@ SUBCOMMANDS = {
     "overlap": overlap.run,
     "via-in-pad": viainpad.run,
     "polarity": polarity.run,
+    "silk": silk.run,
     "footprints": footprints.run,
     "netlist": netlist.run,
     "cpl": cpl.run,

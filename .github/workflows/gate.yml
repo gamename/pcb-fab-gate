@@ -109,6 +109,13 @@ name: PCB Fab Gate
 # declared_footprint_sources. A reviewed mismatch is declared per ref in
 # declared_footprint_deviations. Expect boards with custom footprints to go red
 # until each one is verified or declared.
+#
+# JLCDFM silkscreen items (pcb-fab-gate #25): `pcb-gate silk` fails silk over a
+# drilled hole or a via's copper ring (JLCDFM "Danger"; mh2-wifi-module v1.1.0
+# hit it three times after a green gate run). Silk thinner than
+# min_silk_line_width_mm and text shorter than min_silk_text_height_mm are
+# printed as warnings and kept in silk.json (JLCDFM "Warning"). An optional
+# silk_to_hole_mm in pcb-capability.yml raises the hole clearance above 0 mm.
 
 on:
   workflow_call:
@@ -345,6 +352,11 @@ jobs:
           pcb-gate polarity --project-dir "${{ inputs.project_dir }}" --report polarity.json \
             --sheet polarity/polarity-sheet.pdf
 
+      - name: Silk (JLCDFM silkscreen - no silk over holes or vias; thin silk warns)
+        if: always()
+        run: |
+          pcb-gate silk --project-dir "${{ inputs.project_dir }}" --report silk.json
+
       - name: Footprints (SVW-0034 Amendment 5 - every custom footprint proves its source)
         # Custom (non-stock, or stock with edited pads) footprints are compared
         # pad by pad with the JLC/EasyEDA footprint for the part's LCSC number,
@@ -384,6 +396,7 @@ jobs:
             overlap.json
             viainpad.json
             polarity.json
+            silk.json
             footprints.json
             version.json
           if-no-files-found: warn
@@ -738,13 +751,16 @@ jobs:
               echo "- **$1:** report not found"
               return
             fi
-            local checked violations skipped skipped_blocking ok
+            local checked violations skipped skipped_blocking ok warnings
             checked=$(jq '(.checked // []) | length' "$path" 2>/dev/null || echo "?")
             violations=$(jq '(.violations // []) | length' "$path" 2>/dev/null || echo "?")
             skipped=$(jq '(.skipped // []) | length' "$path" 2>/dev/null || echo "?")
             skipped_blocking=$(jq '(.skipped_blocking // []) | length' "$path" 2>/dev/null || echo "?")
             ok=$(jq -r '.ok' "$path" 2>/dev/null || echo "unknown")
-            echo "- **$1:** $checked check(s), $violations violation(s), $skipped skip(s) ($skipped_blocking blocking) (ok=$ok)"
+            warnings=$(jq '(.warnings // []) | length' "$path" 2>/dev/null || echo 0)
+            local warn_note=""
+            if [ "$warnings" != "0" ]; then warn_note=", $warnings warning(s)"; fi
+            echo "- **$1:** $checked check(s), $violations violation(s)${warn_note}, $skipped skip(s) ($skipped_blocking blocking) (ok=$ok)"
           }
           {
             echo "**Board:** ${{ needs.fab-gate.outputs.base_name }}"
@@ -760,6 +776,7 @@ jobs:
             check_line "Overlap (GATE 5)" "overlap.json"
             check_line "Via-in-pad (RULE 10.2)" "viainpad.json"
             check_line "Polarity markers (SVW-0034 Amendment 4)" "polarity.json"
+            check_line "Silkscreen (JLCDFM silk items)" "silk.json"
             check_line "Footprint provenance (SVW-0034 Amendment 5)" "footprints.json"
             if [ -f reports/version.json ]; then
               check_line "Version (silkscreen)" "version.json"

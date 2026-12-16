@@ -90,6 +90,8 @@ def make_capability_yml(tmp_path: Path, **overrides) -> Path:
         "  min_silk_text_height_mm: 1.0",
         "  edge_clearance_mm: 0.3",
     ]
+    for key, value in (overrides.get("extra_constraints") or {}).items():
+        lines.append(f"  {key}: {value}")
     declared = overrides.get("declared_exclusions")
     if declared:
         lines.append("declared_exclusions:")
