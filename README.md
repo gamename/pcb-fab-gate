@@ -56,7 +56,7 @@ JLCDFM (JLCPCB's DFM tool) has no API and runs only in a logged-in browser, so C
 | Silk to hole / silk over via | **Silk** (fails) |
 | Silk line width, silk text height | **Silk** (warns) |
 | Courtyard / part overlap | DRC (`courtyards_overlap`) |
-| Bottom-side part rotation in the CPL | CPL + JLC placement preview (#26) |
+| Bottom-side part rotation in the CPL | CPL per-side rotation overrides + JLC placement preview |
 | Slot width (plated slots) | Not yet checked |
 | Solder mask dam width | Not yet checked beyond DRC `solder_mask_bridge` |
 | Part to board edge (assembly) | Not yet checked |
