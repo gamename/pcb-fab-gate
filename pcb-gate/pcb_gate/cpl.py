@@ -68,6 +68,10 @@ class RotationOverride:
     pattern: re.Pattern
     degrees: float
     note: str
+    # "top" or "bottom" (#26): JLC's rotation correction for a mirrored bottom-side
+    # part differs from the top, so a row applies to one side only. A row with no
+    # side column is a top row.
+    side: str = "top"
 
 
 def load_overrides(path: Path | None = None) -> list[RotationOverride]:
@@ -76,7 +80,8 @@ def load_overrides(path: Path | None = None) -> list[RotationOverride]:
     Entries are added only when a real JLCPCB placement preview shows a wrong
     orientation - never from memory. `re.search` against the footprint name
     (library prefix stripped); anchor with ^...$ for an exact match. The first
-    matching row wins.
+    matching row for the part's side wins. Columns: footprint_regex, side
+    (top|bottom, default top), degrees_offset, note.
     """
     path = path or OVERRIDES_FILE
     out: list[RotationOverride] = []
@@ -88,8 +93,11 @@ def load_overrides(path: Path | None = None) -> list[RotationOverride]:
         pat = (row.get("footprint_regex") or "").strip()
         if not pat:
             continue
+        side = (row.get("side") or "top").strip().lower()
+        if side not in ("top", "bottom"):
+            raise CplError(f"{path}: rotation override {pat!r} has side {side!r}; use top or bottom")
         out.append(
-            RotationOverride(re.compile(pat), float(row["degrees_offset"]), (row.get("note") or "").strip())
+            RotationOverride(re.compile(pat), float(row["degrees_offset"]), (row.get("note") or "").strip(), side)
         )
     return out
 
@@ -98,12 +106,31 @@ def norm_angle(deg: float) -> float:
     return deg % 360.0
 
 
-def apply_override(footprint_name: str, rotation: float, overrides: list[RotationOverride]) -> float:
-    """Rotation with the first matching override offset applied, wrapped to [0, 360)."""
+def apply_override(
+    footprint_name: str, rotation: float, overrides: list[RotationOverride], side: str = "top"
+) -> float:
+    """Rotation with the first matching override for `side` applied, wrapped to [0, 360)."""
     for ov in overrides:
-        if ov.pattern.search(footprint_name):
+        if ov.side == side and ov.pattern.search(footprint_name):
             return norm_angle(rotation + ov.degrees)
     return norm_angle(rotation)
+
+
+def bottom_override_gaps(root: sexp.Node, include_tht: bool, overrides: list[RotationOverride]) -> list[str]:
+    """Bottom-side assembled parts whose footprint has a top override but no bottom one (#26).
+
+    The top row proves JLC rotates that package differently from KiCad; the
+    top offset can't be reused on the mirrored bottom side, so the part needs
+    its own bottom row from a real placement preview.
+    """
+    gaps = []
+    for fp in pcb_footprints(root):
+        if fp["layer"] != "B.Cu" or not in_assembly_scope(fp, include_tht):
+            continue
+        has = {ov.side for ov in overrides if ov.pattern.search(fp["name"])}
+        if "top" in has and "bottom" not in has:
+            gaps.append(f"{fp['ref']} ({fp['name']})")
+    return gaps
 
 
 def angle_diff(a: float, b: float) -> float:
@@ -124,7 +151,7 @@ def transform_pos(pos_csv: str, overrides: list[RotationOverride], skip_refs: se
         side = r["Side"].strip().lower()
         if side not in ("top", "bottom"):
             raise CplError(f"{ref}: unexpected Side {r['Side']!r} in kicad-cli pos output")
-        rot = apply_override(r["Package"], float(r["Rot"]), overrides)
+        rot = apply_override(r["Package"], float(r["Rot"]), overrides, side)
         rows.append(
             {
                 "Designator": ref,
@@ -194,7 +221,9 @@ def derive_cpl(root: sexp.Node, include_tht: bool, overrides: list[RotationOverr
                 "Mid X": fp["x"],
                 "Mid Y": -fp["y"],
                 "Layer": "Bottom" if fp["layer"] == "B.Cu" else "Top",
-                "Rotation": apply_override(fp["name"], fp["angle"], overrides),
+                "Rotation": apply_override(
+                    fp["name"], fp["angle"], overrides, "bottom" if fp["layer"] == "B.Cu" else "top"
+                ),
             }
         )
     return rows
@@ -376,6 +405,15 @@ def run(files: ProjectFiles, out_dir: str | Path = "jlc", include_tht: bool = Fa
         f"({len(derived)} part(s), {POS_TOL_MM} mm / {ROT_TOL_DEG} deg)"
     )
     run_canary(root, cpl_rows, bom_rows, include_tht, overrides, report)
+
+    gaps = bottom_override_gaps(root, include_tht, overrides)
+    for gap in gaps:
+        report.fail(
+            "bottom_rotation_override_missing",
+            f"{gap} is placed on the bottom and its package has a top-side rotation override but no "
+            "bottom-side row; add one from the JLC placement preview (jlc_rotation_overrides.csv, side=bottom)",
+        )
+    report.check(f"bottom-side parts vs rotation overrides: {len(gaps)} missing a bottom row")
 
     no_lcsc = sum(1 for r in bom_rows if not r["LCSC Part #"])
     summary = {
