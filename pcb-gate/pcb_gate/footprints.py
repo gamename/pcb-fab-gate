@@ -79,6 +79,8 @@ VIOLATION_NO_SOURCE = "footprint_no_source"
 LCSC_FIELDS = ("LCSC", "LCSC Part #", "LCSC Part", "JLCPCB Part #")
 LCSC_NUMBER = re.compile(r"^C\d+$")
 EASYEDA_URL = "https://easyeda.com/api/products/{lcsc}/components?version=6.4.19.5"
+# Board repos may commit saved EasyEDA records here (C<n>.json); used only when a live lookup fails.
+SAVED_EASYEDA_DIR = "easyeda-saved"
 EASYEDA_UNIT_MM = 0.254  # EasyEDA canvas unit = 10 mil
 MIN_OVERLAP = 0.5
 LATERAL_FRACTION = 0.25  # of the pad's width, across its narrow axis
@@ -297,8 +299,17 @@ class EasyEdaSource:
     PACE_S = 1.0
     BACKOFF_S = (5, 10, 20, 40)
 
-    def __init__(self, cache_dir: str | Path | None = None, offline: bool = False, retries: int = 5):
+    def __init__(
+        self,
+        cache_dir: str | Path | None = None,
+        offline: bool = False,
+        retries: int = 5,
+        fallback_dir: str | Path | None = None,
+    ):
         self.cache_dir = Path(cache_dir) if cache_dir else None
+        # Saved copies (C<n>.json) committed in the board repo, used only when the live lookup fails.
+        self.fallback_dir = Path(fallback_dir) if fallback_dir else None
+        self.fallback_used: list[str] = []
         self.offline = offline
         self.retries = retries
         self._last = 0.0
@@ -313,7 +324,16 @@ class EasyEdaSource:
         elif self.offline:
             raise FetchError(f"{lcsc}: not in the cache and fetching is off")
         else:
-            data = self._fetch(lcsc)
+            try:
+                data = self._fetch(lcsc)
+            except FetchError:
+                saved = self.fallback_dir / f"{lcsc}.json" if self.fallback_dir else None
+                if saved is None or not saved.is_file():
+                    raise
+                data = json.loads(saved.read_text(encoding="utf-8"))
+                self.fallback_used.append(lcsc)
+                self._memo[lcsc] = data
+                return data
             if cached is not None:
                 cached.parent.mkdir(parents=True, exist_ok=True)
                 cached.write_text(json.dumps(data), encoding="utf-8")
@@ -485,7 +505,8 @@ def run(
     except capability_mod.CapabilityError as exc:
         report.fail("missing_capability_file", str(exc))
         return report
-    source = source or EasyEdaSource(cache_dir=easyeda_cache)
+    saved_dir = Path(files.project_dir) / SAVED_EASYEDA_DIR
+    source = source or EasyEdaSource(cache_dir=easyeda_cache, fallback_dir=saved_dir if saved_dir.is_dir() else None)
     sources, deviations = _declarations(cap, report)
 
     library = stock_dir(stock)
@@ -587,6 +608,14 @@ def run(
             "stale_footprint_deviation",
             f"declared_footprint_deviations names {ref}, which is not a part whose LCSC comparison fails",
         )
+
+    used = getattr(source, "fallback_used", [])
+    if used:
+        report.check(
+            f"EasyEDA refused {len(used)} lookup(s); compared with the saved copies in "
+            f"{SAVED_EASYEDA_DIR}/ instead: {', '.join(sorted(used))}"
+        )
+        print(f"[{report.tool}] NOTE: live EasyEDA lookup failed, used saved copy for {', '.join(sorted(used))}")
 
     counts = {k: sum(1 for i in items if i.klass == k) for k in ("stock", "modified", "custom")}
     report.check(

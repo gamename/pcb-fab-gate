@@ -277,3 +277,18 @@ def test_easyeda_refusal_is_retried(monkeypatch):
     monkeypatch.setattr(footprints.time, "sleep", lambda s: None)
     data = footprints.EasyEdaSource()._fetch("C1")
     assert data["result"] == {"x": 1} and len(calls) == 3
+
+
+def test_saved_copy_used_when_lookup_fails(monkeypatch, tmp_path):
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    (saved / "C7.json").write_text(json.dumps({"success": True, "result": {"y": 2}}))
+
+    def refuse(self, lcsc):
+        raise footprints.FetchError(f"{lcsc}: refused")
+
+    monkeypatch.setattr(footprints.EasyEdaSource, "_fetch", refuse)
+    src = footprints.EasyEdaSource(fallback_dir=saved)
+    assert src.component("C7")["result"] == {"y": 2} and src.fallback_used == ["C7"]
+    with pytest.raises(footprints.FetchError):
+        src.component("C8")
