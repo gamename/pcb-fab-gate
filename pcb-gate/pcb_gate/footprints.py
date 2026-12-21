@@ -292,10 +292,16 @@ class FetchError(RuntimeError):
 class EasyEdaSource:
     """Fetches JLC/EasyEDA component records by LCSC number, once per run; optional on-disk cache (C<n>.json)."""
 
-    def __init__(self, cache_dir: str | Path | None = None, offline: bool = False, retries: int = 3):
+    # EasyEDA refuses (HTTP 403) bursts of requests from CI runners. Space the lookups out and back off on a
+    # refusal instead of failing the gate on the first one.
+    PACE_S = 1.0
+    BACKOFF_S = (5, 10, 20, 40)
+
+    def __init__(self, cache_dir: str | Path | None = None, offline: bool = False, retries: int = 5):
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.offline = offline
         self.retries = retries
+        self._last = 0.0
         self._memo: dict[str, dict] = {}
 
     def component(self, lcsc: str) -> dict:
@@ -320,6 +326,10 @@ class EasyEdaSource:
         )
         last = None
         for attempt in range(self.retries):
+            wait = self._last + self.PACE_S - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
             try:
                 try:
                     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -336,7 +346,8 @@ class EasyEdaSource:
                 raise FetchError(f"{lcsc}: EasyEDA answered {data.get('code')!r}: {data.get('message')!r}")
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
                 last = exc
-                time.sleep(2 * (attempt + 1))
+                if attempt + 1 < self.retries:
+                    time.sleep(self.BACKOFF_S[min(attempt, len(self.BACKOFF_S) - 1)])
         raise FetchError(f"{lcsc}: could not fetch the JLC footprint ({last})")
 
 
