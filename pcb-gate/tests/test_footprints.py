@@ -259,3 +259,21 @@ def test_compare_canary_and_rotation_search():
     swapped = {"1": a["2"], "2": a["1"]}
     fit = footprints.compare(swapped, a)
     assert fit.ok and fit.rotation == 180  # a 2-pin part turned round is the same part, just rotated
+
+
+def test_easyeda_refusal_is_retried(monkeypatch):
+    # EasyEDA answers 403 to bursts from CI runners: back off and retry instead of failing at once.
+    import io
+    import urllib.error
+    calls = []
+
+    def fake_urlopen(req, timeout=30):
+        calls.append(req.full_url)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+        return io.BytesIO(json.dumps({"success": True, "result": {"x": 1}}).encode())
+
+    monkeypatch.setattr(footprints.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(footprints.time, "sleep", lambda s: None)
+    data = footprints.EasyEdaSource()._fetch("C1")
+    assert data["result"] == {"x": 1} and len(calls) == 3
