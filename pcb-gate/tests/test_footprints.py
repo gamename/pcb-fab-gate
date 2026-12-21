@@ -226,6 +226,20 @@ def test_unreachable_lcsc_source_is_blocking_for_custom(project_factory, tmp_pat
     assert report.skipped_blocking and not report.ok
 
 
+def test_unreachable_lcsc_source_falls_back_to_declared_source(project_factory, tmp_path, stock):
+    # EasyEDA refusing the lookup (e.g. HTTP 403 from a CI runner) must not block a part whose footprint is
+    # already declared as drawn from the maker's datasheet.
+    src = _cache(tmp_path, {})  # offline, empty cache: the lookup fails
+    report = _run(
+        project_factory, [_fp("P1", "myLib:SIX_hand", _kicad_pads(SIX), "C1002")], src, stock,
+        declared_footprint_sources=[{
+            "footprint": "myLib:SIX_hand", "datasheet": "https://example.invalid/six.pdf",
+            "drawing": "SIX-001 rev B", "reason": "maker's drawing, JLC publishes no footprint for this part",
+        }],
+    )
+    assert report.ok and not report.skipped_blocking, report.violations
+
+
 def test_parts_outside_the_bom_are_skipped(project_factory, tmp_path, stock):
     src = _cache(tmp_path, {})
     fp = _fp("LOGO1", "myLib:Logo", _kicad_pads(SIX), attrs=("smd", "exclude_from_bom"))

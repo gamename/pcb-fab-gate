@@ -505,6 +505,17 @@ def run(
             try:
                 jlc = easyeda_pads(source.component(item.lcsc))
             except FetchError as exc:
+                decl = sources.get(item.lib_id)
+                if decl is not None and not advisory:
+                    # The footprint is already declared as drawn from the maker's datasheet because JLC publishes
+                    # none. EasyEDA often refuses (HTTP 403) lookups from CI runners, and for these parts it would
+                    # only have answered "not found", so the declared source stands.
+                    used_sources.add(item.lib_id)
+                    report.check(
+                        f"{where}: {klass} footprint, LCSC lookup failed ({exc}); declared source "
+                        f"{decl.drawing} ({decl.datasheet})"
+                    )
+                    continue
                 if advisory:
                     report.skip(f"{where}: advisory LCSC comparison not run: {exc}")
                 else:
