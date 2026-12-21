@@ -366,6 +366,32 @@ jobs:
         run: |
           pcb-gate footprints --project-dir "${{ inputs.project_dir }}" --report footprints.json
 
+      - name: Board renders (top, bottom, isometric PNGs - for people, never blocks)
+        # Tennis 2026-12-21 (MH2-969): every run publishes 3D renders of the board,
+        # with every part mounted, as their own artifact and on the release.
+        id: render
+        if: always() && steps.discover.outputs.pcb_file != ''
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p board-render
+          pcb="${{ steps.discover.outputs.pcb_file }}"
+          base="${{ steps.discover.outputs.base_name }}"
+          r() { kicad-cli pcb render --width 2400 --height 1600 --quality high --background opaque "$@" "$pcb" >/dev/null 2>&1 || echo "render failed: $*"; }
+          r --side top -o "board-render/$base-top.png"
+          r --side bottom -o "board-render/$base-bottom.png"
+          r --side top --rotate "-45,0,30" -o "board-render/$base-iso-top.png"
+          r --side bottom --rotate "-45,0,-30" -o "board-render/$base-iso-bottom.png"
+          ls -la board-render
+
+      - name: Upload board renders
+        if: always() && steps.discover.outputs.base_name != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: board-render-${{ steps.discover.outputs.base_name }}
+          path: board-render/
+          if-no-files-found: warn
+
       - name: Upload polarity sheet
         # Uploaded even on a red run: the sheet is how a person finds the part the check named.
         if: always()
@@ -616,6 +642,14 @@ jobs:
           name: polarity-${{ needs.fab-gate.outputs.base_name }}
           path: polarity
 
+      - name: Download board renders
+        if: steps.existing.outputs.skip == 'false'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: board-render-${{ needs.fab-gate.outputs.base_name }}
+          path: board-render
+
       - name: Build DigiKey BOM CSV
         # Skips gracefully (has_bom=false, no failure) when every row's MPN
         # column came back empty -- the signal that this board's schematic
@@ -804,6 +838,15 @@ jobs:
           fi
           assets+=("${{ steps.jlcnames.outputs.cpl_name }}" "${{ steps.jlcnames.outputs.bom_name }}" "jlc/cpl.json#cpl-report.json")
           assets+=("${{ steps.jlcnames.outputs.polarity_name }}")
+          # Board renders (MH2-969): optional, named after the release.
+          shopt -s nullglob
+          mkdir -p render-assets
+          for f in board-render/*.png; do
+            view="${f##*/}"; view="${view#${{ needs.fab-gate.outputs.base_name }}-}"
+            cp "$f" "render-assets/${{ steps.rel.outputs.tag }}-render-$view"
+            assets+=("render-assets/${{ steps.rel.outputs.tag }}-render-$view")
+          done
+          shopt -u nullglob
           gh release create "${{ steps.rel.outputs.tag }}" \
             --repo "${{ github.repository }}" \
             --title "${{ steps.rel.outputs.tag }}" \
