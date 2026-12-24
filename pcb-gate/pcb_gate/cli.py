@@ -3,7 +3,7 @@
 Every subcommand discovers the project, runs its check, prints what it
 checked, writes a JSON report, and exits non-zero on any violation - the
 same contract `kicad-cli pcb drc` already follows, so the workflow can treat
-all the checks (arm, canary, ERC, DRC, netlist, keepout, overlap, via-in-pad, polarity, silk, footprints, cpl, version) uniformly.
+all the checks (arm, canary, ERC, DRC, netlist, keepout, overlap, via-in-pad, polarity, silk, footprints, placement, stock, cpl, version) uniformly.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import arming, canary, cpl, footprints, keepout, netlist, overlap, polarity, silk, version, viainpad
+from . import arming, canary, cpl, footprints, keepout, netlist, overlap, placement, polarity, silk, stock, version, viainpad
 from .project import ProjectError, discover
 from .report import Report
 
@@ -24,6 +24,8 @@ SUBCOMMANDS = {
     "polarity": polarity.run,
     "silk": silk.run,
     "footprints": footprints.run,
+    "placement": placement.run,
+    "stock": stock.run,
     "netlist": netlist.run,
     "cpl": cpl.run,
     "version": version.run,
@@ -47,6 +49,8 @@ VERSION_SUBCOMMANDS = {"version"}
 SHEET_SUBCOMMANDS = {"polarity"}
 # SVW-0034 Amendment 5: `footprints` compares custom footprints with the LCSC (JLC/EasyEDA) footprint.
 FOOTPRINT_SUBCOMMANDS = {"footprints"}
+# SVW-0034 Amendment 6 (svw-governance#357): JLC footprint laid at our CPL origin, and JLC stock, for the order BOM.
+ORDER_SUBCOMMANDS = {"placement", "stock"}
 
 
 def _default_report_path(project_dir: Path, subcommand: str) -> Path:
@@ -103,6 +107,14 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--stock-dir", default=None, help="KiCad stock footprint library root (default: $KICAD10_FOOTPRINT_DIR or /usr/share/kicad/footprints)")
             sub.add_argument("--easyeda-cache", default=None, help="Read/write fetched JLC footprints here as C<n>.json")
 
+        if name in ORDER_SUBCOMMANDS:
+            sub.add_argument("--bom", default=None, help="The JLC assembly BOM being ordered (part numbers come from it, not the board)")
+            sub.add_argument("--cpl-include-tht", action="store_true", help="Include through-hole footprints (default: SMD only)")
+            if name == "placement":
+                sub.add_argument("--easyeda-cache", default=None, help="Read/write fetched JLC footprints here as C<n>.json")
+            if name == "stock":
+                sub.add_argument("--boards", type=int, default=10, help="Boards ordered (default 10)")
+
     args = parser.parse_args(argv)
 
     try:
@@ -133,6 +145,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.subcommand in FOOTPRINT_SUBCOMMANDS:
         kwargs["stock"] = args.stock_dir
         kwargs["easyeda_cache"] = args.easyeda_cache
+
+    if args.subcommand in ORDER_SUBCOMMANDS:
+        kwargs["bom"] = args.bom
+        kwargs["include_tht"] = args.cpl_include_tht
+        if args.subcommand == "placement":
+            kwargs["easyeda_cache"] = args.easyeda_cache
+        else:
+            kwargs["boards"] = args.boards
 
     report: Report = check_fn(files, **kwargs)
 
