@@ -366,6 +366,26 @@ jobs:
         run: |
           pcb-gate footprints --project-dir "${{ inputs.project_dir }}" --report footprints.json
 
+      - name: Placement (SVW-0034 Amendment 6 - JLC's footprint at our CPL origin lands on our pads)
+        # JLC puts the origin of ITS library footprint at the CPL position. When
+        # that origin is not ours, the part is placed off its pads (svw-governance#357,
+        # Q14/Q15 JSM2050 on the mh2-door-pcb spin 3 reorder). Prints the corrected CPL.
+        if: always()
+        run: |
+          args=(--project-dir "${{ inputs.project_dir }}" --report placement.json)
+          if [ "${{ inputs.cpl_include_tht }}" = "true" ]; then args+=(--cpl-include-tht); fi
+          pcb-gate placement "${args[@]}"
+
+      - name: Stock (SVW-0034 Amendment 6 - JLC can supply every line today)
+        # Exact LCSC number in JLC's own parts search, stockCount >= designators x 10 boards.
+        # Hand-entered stock never counts; parts held in our JLC account need a dated
+        # declared_stock_exceptions entry.
+        if: always()
+        run: |
+          args=(--project-dir "${{ inputs.project_dir }}" --report stock.json)
+          if [ "${{ inputs.cpl_include_tht }}" = "true" ]; then args+=(--cpl-include-tht); fi
+          pcb-gate stock "${args[@]}"
+
       - name: Board renders (top, bottom, isometric PNGs - for people, never blocks)
         # Tennis 2026-12-21 (MH2-969): every run publishes 3D renders of the board,
         # with every part mounted, as their own artifact and on the release.
@@ -424,6 +444,8 @@ jobs:
             polarity.json
             silk.json
             footprints.json
+            placement.json
+            stock.json
             version.json
           if-no-files-found: warn
 
@@ -812,6 +834,8 @@ jobs:
             check_line "Polarity markers (SVW-0034 Amendment 4)" "polarity.json"
             check_line "Silkscreen (JLCDFM silk items)" "silk.json"
             check_line "Footprint provenance (SVW-0034 Amendment 5)" "footprints.json"
+            check_line "Placement at CPL origin (SVW-0034 Amendment 6)" "placement.json"
+            check_line "JLC stock (SVW-0034 Amendment 6)" "stock.json"
             if [ -f reports/version.json ]; then
               check_line "Version (silkscreen)" "version.json"
             fi

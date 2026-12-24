@@ -95,6 +95,25 @@ class DeclaredFootprintDeviation:
 
 
 @dataclass(frozen=True)
+class DeclaredPlacementOffset:
+    """SVW-0034 Amendment 6: a reviewed part whose JLC footprint origin is not on ours (JLC corrects it at review)."""
+
+    ref: str
+    lcsc: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class DeclaredStockException:
+    """SVW-0034 Amendment 6: a part JLC's public stock does not cover, held some other way (pre-ordered into our
+    JLC parts account). Dated: it stops counting after `until`."""
+
+    lcsc: str
+    until: str  # YYYY-MM-DD
+    reason: str
+
+
+@dataclass(frozen=True)
 class Capability:
     fab: str
     retrieved: datetime.date
@@ -107,6 +126,8 @@ class Capability:
     declared_polarity_exemptions: tuple[DeclaredPolarityExemption, ...] = field(default_factory=tuple)
     declared_footprint_sources: tuple[DeclaredFootprintSource, ...] = field(default_factory=tuple)
     declared_footprint_deviations: tuple[DeclaredFootprintDeviation, ...] = field(default_factory=tuple)
+    declared_placement_offsets: tuple[DeclaredPlacementOffset, ...] = field(default_factory=tuple)
+    declared_stock_exceptions: tuple[DeclaredStockException, ...] = field(default_factory=tuple)
 
     def age_days(self, today: datetime.date) -> int:
         return (today - self.retrieved).days
@@ -225,5 +246,13 @@ def load(capability_file: Path) -> Capability:
         declared_footprint_deviations=_load_entries(
             capability_file, "declared_footprint_deviations", raw.get("declared_footprint_deviations") or [],
             ("ref", "lcsc", "reason"), DeclaredFootprintDeviation,
+        ),
+        declared_placement_offsets=_load_entries(
+            capability_file, "declared_placement_offsets", raw.get("declared_placement_offsets") or [],
+            ("ref", "lcsc", "reason"), DeclaredPlacementOffset,
+        ),
+        declared_stock_exceptions=_load_entries(
+            capability_file, "declared_stock_exceptions", raw.get("declared_stock_exceptions") or [],
+            ("lcsc", "until", "reason"), DeclaredStockException,
         ),
     )
